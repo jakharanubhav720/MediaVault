@@ -1,6 +1,8 @@
 import json
 import mimetypes
 import os
+import shutil
+import subprocess
 import time
 from pathlib import Path
  
@@ -209,8 +211,60 @@ def describe_image(path):
 # ------------------------------------------------------------- stored records
  
  
+def describe_video(path):
+    """Summarize sampled video scenes using Gemini vision; returns searchable text."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except ImportError as exc:
+            raise RuntimeError("Video scene search requires ffmpeg or imageio-ffmpeg.") from exc
+
+    # Sample one frame every 8 seconds and combine up to nine frames into a contact sheet.
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+        "-vf", "fps=1/8,scale=320:-1,tile=3x3",
+        "-frames:v", "1", "-q:v", "4", "-f", "image2pipe",
+        "-vcodec", "mjpeg", "pipe:1",
+    ]
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, timeout=90)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Video frame extraction timed out.") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace")[-500:]
+        raise RuntimeError(f"Could not decode video frames: {detail}") from exc
+    if not result.stdout:
+        raise RuntimeError("No video frames could be extracted.")
+
+    from google.genai import types
+    part = types.Part.from_bytes(data=result.stdout, mime_type="image/jpeg")
+    prompt = (
+        "This is a contact sheet of frames sampled from one video in chronological order. "
+        "Describe the main objects, devices, scenes, actions, and readable on-screen text. "
+        "Write a concise searchable description. Include specific product types such as laptop, "
+        "computer, phone, or camera when visibly supported. Do not guess details that are not visible."
+    )
+    errors = []
+    started = time.monotonic()
+    for model in VISION_MODELS:
+        if time.monotonic() - started > DESCRIBE_BUDGET_S * 3:
+            errors.append("time budget exhausted")
+            break
+        try:
+            response = _get_client().models.generate_content(model=model, contents=[part, prompt])
+            text = (response.text or "").strip()
+            if text:
+                return text
+            errors.append(f"{model}: empty response")
+        except Exception as exc:
+            errors.append(f"{model}: {exc!r}"[:300])
+    raise RuntimeError("Video vision models failed: " + " | ".join(errors))
+
+
 def build_record(path, media_type, filename):
-    """Return (description, record). Image matching never depends on Gemini."""
+    """Return searchable metadata and embeddings for an image or sampled video scenes."""
     record = {"v": 2}
     description = ""
     if media_type == "Image":
@@ -224,13 +278,25 @@ def build_record(path, media_type, filename):
                     record["txt"] = {"model": TEXT_MODEL, "vec": vec}
             except Exception as exc:
                 print(f"Optional AI description skipped: {exc!r}", flush=True)
-    elif gemini_enabled():
-        try:
-            vec = text_embedding(filename)
-            if vec:
-                record["txt"] = {"model": TEXT_MODEL, "vec": vec}
-        except Exception as exc:
-            print(f"Optional text embedding skipped: {exc!r}", flush=True)
+    elif media_type == "Video":
+        # Video search uses a Gemini description of sampled frames, not just the filename.
+        if gemini_enabled():
+            try:
+                description = describe_video(path)
+                vec = text_embedding(description)
+                if vec:
+                    record["txt"] = {"model": TEXT_MODEL, "vec": vec}
+            except Exception as exc:
+                print(f"Optional video scene analysis skipped: {exc!r}", flush=True)
+        if not description:
+            description = filename
+            if gemini_enabled():
+                try:
+                    vec = text_embedding(filename)
+                    if vec:
+                        record["txt"] = {"model": TEXT_MODEL, "vec": vec}
+                except Exception as exc:
+                    print(f"Optional video filename embedding skipped: {exc!r}", flush=True)
     return description, record
  
  
