@@ -97,15 +97,18 @@ def root():
     return {"project": "MediaVault", "status": "running", "docs": "/docs"}
 
 
-def directory_size_bytes(root: Path, excluded_names=None) -> int:
+def directory_size_bytes(root: Path, excluded_names=None, excluded_files=None) -> int:
     """Return regular-file bytes while skipping virtual environments and generated data."""
     if not root.exists() or not root.is_dir():
         return 0
     excluded = set(excluded_names or ())
+    excluded_file_names = set(excluded_files or ())
     total = 0
     for current, dirs, files in os.walk(root):
         dirs[:] = [name for name in dirs if name not in excluded and not name.startswith(".")]
         for name in files:
+            if name in excluded_file_names:
+                continue
             try:
                 total += (Path(current) / name).stat().st_size
             except (FileNotFoundError, PermissionError, OSError):
@@ -145,6 +148,7 @@ def storage_usage():
     backend_bytes = directory_size_bytes(
         BASE_DIR,
         excluded_names={"uploads", "venv", ".venv", "__pycache__", "node_modules", ".git", ".next"},
+        excluded_files={DB_PATH.name, DB_PATH.name + "-wal", DB_PATH.name + "-shm"},
     )
     model_roots = {
         Path(os.getenv("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub",
