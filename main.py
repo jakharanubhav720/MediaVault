@@ -9,7 +9,7 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from database import get_connection, init_db
+from database import DB_PATH, get_connection, init_db
 
 load_dotenv()
 
@@ -95,6 +95,72 @@ def save_upload(file_path: Path, original_name: str, content_type: str, data: by
 @app.get("/")
 def root():
     return {"project": "MediaVault", "status": "running", "docs": "/docs"}
+
+
+def directory_size_bytes(root: Path, excluded_names=None) -> int:
+    """Return regular-file bytes while skipping virtual environments and generated data."""
+    if not root.exists() or not root.is_dir():
+        return 0
+    excluded = set(excluded_names or ())
+    total = 0
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in excluded and not name.startswith(".")]
+        for name in files:
+            try:
+                total += (Path(current) / name).stat().st_size
+            except (FileNotFoundError, PermissionError, OSError):
+                continue
+    return total
+
+
+@app.get("/storage/usage")
+def storage_usage():
+    """Report real on-disk usage for the backend areas MediaVault can inspect."""
+    photo_bytes = 0
+    video_bytes = 0
+    photo_count = 0
+    video_count = 0
+    for path in UPLOAD_DIR.iterdir():
+        if not path.is_file():
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if path.suffix.lower() in IMAGE_EXTENSIONS:
+            photo_bytes += size
+            photo_count += 1
+        elif path.suffix.lower() in ALLOWED_EXTENSIONS - IMAGE_EXTENSIONS:
+            video_bytes += size
+            video_count += 1
+
+    database_bytes = 0
+    for candidate in (DB_PATH, Path(str(DB_PATH) + "-wal"), Path(str(DB_PATH) + "-shm")):
+        try:
+            if candidate.is_file():
+                database_bytes += candidate.stat().st_size
+        except OSError:
+            continue
+
+    backend_bytes = directory_size_bytes(
+        BASE_DIR,
+        excluded_names={"uploads", "venv", ".venv", "__pycache__", "node_modules", ".git", ".next"},
+    )
+    model_roots = {
+        Path(os.getenv("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub",
+        Path(os.getenv("TORCH_HOME", Path.home() / ".cache" / "torch")),
+    }
+    model_bytes = sum(directory_size_bytes(path) for path in model_roots)
+
+    return {
+        "photos": {"bytes": photo_bytes, "count": photo_count},
+        "videos": {"bytes": video_bytes, "count": video_count},
+        "database": {"bytes": database_bytes},
+        "backend": {"bytes": backend_bytes},
+        "ai_models": {"bytes": model_bytes},
+        "backend_total_bytes": photo_bytes + video_bytes + database_bytes + backend_bytes + model_bytes,
+        "scope_note": "Backend figures are measured on the API host. Frontend assets are measured separately in the browser.",
+    }
 
 
 @app.get("/health")
