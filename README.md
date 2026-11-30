@@ -33,7 +33,7 @@ MEDIAVAULT_UPLOAD_DIR=uploads
 MAX_FILE_MB=50
 ```
 
-The old local setting `IMAGE_EMBED_BACKEND=clip` is temporarily accepted as a migration alias and selects SigLIP 2. No Gemini API key is required for SigLIP 2 embeddings. Gemini remains optional for image captions.
+SigLIP 2 is the only image/text embedding model. No Gemini API key is required for semantic image search. If configured, Gemini is used only to generate readable image captions; it does not create embeddings.
 
 ## Start the backend
 
@@ -50,7 +50,7 @@ The first image upload or search downloads the SigLIP 2 model and processor from
 
 ## Existing media
 
-All existing image embeddings must be regenerated after changing from CLIP or visual-v1 to SigLIP 2. Start the backend, then run:
+All existing image embeddings must be regenerated so every image is indexed with SigLIP 2. Start the backend, then run:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/media/reindex
@@ -71,6 +71,7 @@ Restart the Next.js dev server after changing this variable.
 ## Search behavior
 
 - SigLIP 2 image and text encoders produce vectors in a shared embedding space.
+- CLIP, Visual-v1 and Gemini text embeddings are not used.
 - Text search and uploaded-reference visual search both use the same SigLIP 2 image vectors.
 - `SIGLIP2_TEXT_MIN_SCORE` controls the minimum cosine similarity used for semantic text results. Tune it against a labelled test set; it is not an accuracy percentage.
 - Similarity values are ranking signals, not calibrated probabilities.
