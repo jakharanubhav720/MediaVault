@@ -1,4 +1,4 @@
-"""MediaVault organization features: local AI tags, duplicate fingerprints and smart albums."""
+""""MediaVault organization features: local AI tags, duplicate fingerprints and smart albums."""
 import hashlib
 import json
 import os
@@ -46,8 +46,8 @@ def tag_image(path):
     import numpy as np
     import torch
     import ai_search
-    if ai_search.IMAGE_BACKEND != "siglip2":
-        return []
+
+    # SigLIP 2 is the only embedding model; do not check removed backend flags.
     image = np.asarray(ai_search.image_vector(path)["vec"], dtype=np.float32)
     prompts = [f"a photo of {label}" for labels in ALBUM_LABELS.values() for label in labels]
     missing = [prompt for prompt in prompts if prompt not in _TAG_CACHE]
@@ -65,7 +65,6 @@ def tag_image(path):
             norm = float(np.linalg.norm(vector))
             _TAG_CACHE[prompt] = (vector / norm).tolist() if norm > 1e-12 else vector.tolist()
     tags = []
-    offset = 0
     for album, labels in ALBUM_LABELS.items():
         candidates = []
         for label in labels:
@@ -75,7 +74,6 @@ def tag_image(path):
         score, label = max(candidates, default=(0.0, ""))
         if score >= float(os.getenv("AUTO_TAG_MIN_SCORE", "0.085")):
             tags.append({"tag": label, "album": album, "score": round(score, 4)})
-        offset += len(labels)
     return tags
 
 def duplicate_groups(rows, upload_dir, near_threshold=6):
@@ -97,7 +95,6 @@ def duplicate_groups(rows, upload_dir, near_threshold=6):
         valid.append((dict(row), digest, phash))
     groups = []
     used = set()
-    # Exact byte-for-byte duplicates first.
     exact = defaultdict(list)
     for item, digest, phash in valid:
         exact[digest].append((item, phash))
@@ -106,7 +103,6 @@ def duplicate_groups(rows, upload_dir, near_threshold=6):
             ids = {entry[0]["id"] for entry in entries}
             used |= ids
             groups.append({"kind": "Exact duplicates", "items": [entry[0] for entry in entries], "distance": 0})
-    # Then visually similar images, using a perceptual difference hash.
     for i, (item, digest, phash) in enumerate(valid):
         if item["id"] in used:
             continue
