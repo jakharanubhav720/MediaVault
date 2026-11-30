@@ -1,6 +1,6 @@
 # MediaVault Backend — Local SigLIP 2 Edition
 
-FastAPI + SQLite backend for MediaVault. This `local-clip` branch now uses Google's SigLIP 2 Base for local semantic text-to-image and image-to-image search. The branch name is retained so existing local clones do not need to be recloned.
+FastAPI + SQLite backend for MediaVault. This branch uses Google's SigLIP 2 Base as the only local image/text embedding model for semantic text-to-image and image-to-image search.
 
 ## Requirements
 
@@ -24,16 +24,14 @@ pip install -r requirements.txt
 Create or update `.env` in this folder:
 
 ```env
-IMAGE_EMBED_BACKEND=siglip2
-ENABLE_SIGLIP2=true
 SIGLIP2_MODEL_ID=google/siglip2-base-patch16-256
-SIGLIP2_TEXT_MIN_SCORE=0.18
+SIGLIP2_TEXT_MIN_SCORE=0.08
 GEMINI_API_KEY=
 MEDIAVAULT_UPLOAD_DIR=uploads
 MAX_FILE_MB=50
 ```
 
-SigLIP 2 is the only image/text embedding model. No Gemini API key is required for semantic image search. If configured, Gemini is used only to generate readable image captions; it does not create embeddings.
+SigLIP 2 is the only image/text embedding model. No Gemini API key is required for semantic image search. If configured, Gemini Vision is used only to generate readable image captions; it does not create embeddings. The code tries the model names configured by `GEMINI_VISION_MODEL` (or its built-in defaults).
 
 ## Start the backend
 
@@ -50,7 +48,7 @@ The first image upload or search downloads the SigLIP 2 model and processor from
 
 ## Existing media
 
-All existing image embeddings must be regenerated so every image is indexed with SigLIP 2. Start the backend, then run:
+After updating this branch, regenerate old image embeddings and AI tags:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/media/reindex
@@ -58,24 +56,22 @@ curl -X POST http://127.0.0.1:8000/media/reindex
 
 Confirm the response reports `"model":"siglip2-base-patch16-256"` and no failed IDs.
 
-## Frontend connection
-
-When running the Next.js frontend locally, set:
-
-```env
-NEXT_PUBLIC_MEDIAVAULT_API_URL=http://127.0.0.1:8000
-```
-
-Restart the Next.js dev server after changing this variable.
-
 ## Search behavior
 
 - SigLIP 2 image and text encoders produce vectors in a shared embedding space.
 - CLIP, Visual-v1 and Gemini text embeddings are not used.
 - Text search and uploaded-reference visual search both use the same SigLIP 2 image vectors.
-- `SIGLIP2_TEXT_MIN_SCORE` controls the minimum cosine similarity used for semantic text results. Tune it against a labelled test set; it is not an accuracy percentage.
+- `SIGLIP2_TEXT_MIN_SCORE` controls the minimum cosine similarity for semantic text results. The code default is 0.08; tune it against a labelled test set. It is not an accuracy percentage.
 - Similarity values are ranking signals, not calibrated probabilities.
 - Video files are not embedded frame-by-frame; they remain searchable by filename/description.
+
+## Smart organization features
+
+- **Automatic AI tags:** SigLIP 2 compares images with a category vocabulary. Tags are stored as JSON in SQLite. Reindex existing images to populate tags.
+- **Duplicate finder:** SHA-256 detects exact duplicates; perceptual difference hash detects visually similar images. Similarity groups are suggestions only—files are never deleted automatically.
+- **Smart albums:** `GET /albums` groups tagged images into categories such as Food, Travel, Nature, People, Pets & Animals, Vehicles, Documents, Architecture, Events and Technology.
+
+SQLite startup migrations add the `tags`, `sha256` and `phash` columns without deleting existing media.
 
 ## Render Free safety
 
@@ -91,14 +87,17 @@ Do not deploy this local-model branch to Render Free's 512 MB instance. Keep the
 - `POST /media/reindex`
 - `GET /search/ai?q=describe%20an%20image`
 - `POST /search/visual` multipart field `file`
+- `POST /duplicates/scan`
+- `GET /duplicates`
+- `GET /albums`
+- `GET /albums/{slug}`
 
+## Frontend connection
 
-## Smart organization features
+When running the Next.js frontend locally, set:
 
-This branch also includes three local organization features:
+```env
+NEXT_PUBLIC_MEDIAVAULT_API_URL=http://127.0.0.1:8000
+```
 
-- **Automatic AI tags:** image uploads are compared with a small category vocabulary using the existing SigLIP 2 image/text embedding space. Tags are stored as JSON in SQLite. Existing images can be tagged again with `POST /media/reindex`.
-- **Duplicate finder:** `POST /duplicates/scan` refreshes SHA-256 and perceptual difference-hash fingerprints; `GET /duplicates` returns exact and visually similar groups. Similarity groups are suggestions only—files are never deleted automatically.
-- **Smart albums:** `GET /albums` groups tagged images into Food, Travel, Nature, People, Pets & Animals, Vehicles, Documents, Architecture, Events and Technology. `GET /albums/{slug}` returns one album.
-
-SQLite startup migrations add the `tags`, `sha256` and `phash` columns without deleting existing media. The Next.js `/organize` page provides the Smart Albums and Duplicate Finder interface. Re-index existing images after pulling this branch to populate tags and fingerprints.
+Restart the Next.js dev server after changing this variable.
