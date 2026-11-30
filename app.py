@@ -591,7 +591,7 @@ elif st.session_state.page == "AI Search":
 
     st.markdown("""
     <div class="hero">
-        <div class="eyebrow">POWERED BY LOCAL CLIP</div>
+        <div class="eyebrow">POWERED BY SIGLIP 2</div>
         <div class="hero-title">Find Media <span>With AI.</span></div>
         <div class="hero-copy">
             Describe what you're looking for in natural language.
