@@ -1,58 +1,75 @@
-# MediaVault — Full Streamlit + FastAPI + SQLite Project
+# MediaVault Backend
 
-## Features
-- Streamlit frontend retaining the MediaVault design.
-- FastAPI backend for upload, list, filter, search, and delete.
-- SQLite stores media metadata; files are saved in `uploads/`.
-- Optional AI-generated image captions and embeddings.
-- Lightweight visual similarity search and optional Gemini-assisted descriptions/search.
-- Reindex existing media after configuring the AI key.
+FastAPI and SQLite backend for MediaVault, with local AI-powered media search and organization.
+
+## AI search
+
+MediaVault uses the local SigLIP 2 Base model for image and text embeddings. The shared embedding space supports semantic text-to-image search and uploaded-reference image search.
+
+Optional Gemini Vision captions can generate readable descriptions for uploaded images when `GEMINI_API_KEY` is configured. Captions are descriptive metadata; semantic embeddings are generated locally.
+
+## Requirements
+
+- Python 3.10 or newer
+- Apple Silicon Mac or a compatible PyTorch machine
+- 16 GB RAM recommended
+- Several GB of free disk space for model weights and tokenizer files
 
 ## Setup (macOS)
-Extract this folder and run the following commands from inside it:
+
+Run from the backend repository folder:
 
 ```bash
 python3 -m venv venv
 source venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env
 ```
 
-Edit `.env` and set `OPENAI_API_KEY` if you want AI features. Keep `.env` private.
+Create or update `.env`:
 
-## Run both services
-Open Terminal 1 (backend):
+```env
+SIGLIP2_MODEL_ID=google/siglip2-base-patch16-256
+SIGLIP2_TEXT_MIN_SCORE=0.08
+GEMINI_API_KEY=
+MEDIAVAULT_UPLOAD_DIR=uploads
+MAX_FILE_MB=50
+```
+
+## Start the backend
+
 ```bash
-cd mediavault_backend
-source venv/bin/activate
-uvicorn main:app --reload --port 8000
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open Terminal 2 (Streamlit frontend):
+- API: http://127.0.0.1:8000
+- API documentation: http://127.0.0.1:8000/docs
+- Health check: http://127.0.0.1:8000/health
+
+The first image upload or search downloads the SigLIP 2 model and processor. The model is loaded lazily and reused. On Apple Silicon, PyTorch MPS is used when available; otherwise processing runs on CPU.
+
+## Existing media
+
+After updating the backend, regenerate image embeddings and organization tags:
+
 ```bash
-cd mediavault_backend
-source venv/bin/activate
-streamlit run app.py
+curl -X POST http://127.0.0.1:8000/media/reindex
 ```
 
-Open `http://localhost:8501`. API documentation is at `http://127.0.0.1:8000/docs`.
+Check that the response reports `siglip2-base-patch16-256` and no failed IDs.
 
-## AI features
-- Render Free uses the lightweight `visual-v1` image descriptor for reference-image similarity; it does not load CLIP or FastEmbed.
-- Natural-language search uses optional Gemini text embeddings when `GEMINI_API_KEY` is configured, with filename/description keyword matching as a fallback.
-- Optional Gemini image captions remain available only when `GEMINI_API_KEY` is configured.
-- To enable CLIP on a larger host, install `fastembed`, set both `IMAGE_EMBED_BACKEND=clip` and `ENABLE_CLIP=true`, deploy, and re-index existing photos.
-- After changing image embedding backends, call `POST /media/reindex` once to rebuild compatible embeddings.
-- Video files are not currently analyzed frame-by-frame; they can still be found by filename/description. Video-frame extraction is a future enhancement.
-- Similarity values are ranking scores, not calibrated probabilities that two images are identical.
+## Search and organization
 
-### Render Free deployment
-- Keep `ENABLE_CLIP` unset or set it to `false`; CLIP is disabled by default to stay within Render Free's 512 MB memory limit.
-- Do not add `fastembed` to the Render Free requirements.
-- Uploads, the media library, deletion, lightweight visual similarity, optional Gemini captions, and keyword search remain available.
-- Re-index saved images after this backend deploy if you want all existing photos to use the lightweight visual descriptor.
+- Image semantic search compares text embeddings with stored image embeddings.
+- Visual search compares an uploaded reference image with stored image embeddings.
+- Similarity values are ranking signals, not calibrated probabilities.
+- Video files are searchable by filename and description; video frames are not currently embedded.
+- Automatic category tags use the local image/text embedding space.
+- Duplicate detection uses SHA-256 and perceptual difference hashing. Files are never deleted automatically.
+- Smart albums group tagged images into categories.
 
 ## API routes
+
 - `GET /health`
 - `POST /media` multipart field `file`
 - `GET /media?q=term&media_type=All|Image|Video`
@@ -61,6 +78,21 @@ Open `http://localhost:8501`. API documentation is at `http://127.0.0.1:8000/doc
 - `POST /media/reindex`
 - `GET /search/ai?q=describe%20an%20image`
 - `POST /search/visual` multipart field `file`
+- `POST /duplicates/scan`
+- `GET /duplicates`
+- `GET /albums`
+- `GET /albums/{slug}`
 
-## Notes
-This is a college-project starter. It is not production-hardened. Before public deployment add authentication/authorization, private media access, quotas, stronger file-content validation, rate limits, and backups.
+## Frontend connection
+
+For the Next.js frontend, set:
+
+```env
+NEXT_PUBLIC_MEDIAVAULT_API_URL=http://127.0.0.1:8000
+```
+
+Restart the frontend development server after changing this variable.
+
+## Deployment note
+
+The local model requires substantially more memory than a small free-tier web instance. Use a machine with sufficient RAM for this backend configuration.
